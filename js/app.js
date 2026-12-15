@@ -1761,19 +1761,27 @@ let hamedAudio = null;
 let hamedActiveKey = '';
 let hamedChunk = null;
 
+function migrateHamedDefault(){
+  const st = state && state.settings;
+  if(st && !st.hamedMigrated && (!st.audioSource || st.audioSource==='online' || st.audioSource==='auto')){
+    st.audioSource = 'hamed';
+    st.hamedMigrated = true;
+    persist();
+  }
+  const sel = $('settingAudioSource');
+  if(sel) sel.value = (state.settings && state.settings.audioSource) || 'hamed';
+}
 async function loadHamedManifest(){
+  migrateHamedDefault();
   try{
     const resp = await fetch('./hamed-audio/manifest.json?cache=' + Date.now());
     if(!resp.ok) return;
     hamedManifest = await resp.json();
-    const st = state && state.settings;
-    if(st && !st.hamedMigrated && (!st.audioSource || st.audioSource==='online' || st.audioSource==='auto')){
-      st.audioSource = 'hamed';
-      st.hamedMigrated = true;
-      persist();
-    }
     const sel = $('settingAudioSource');
     if(sel) sel.value = state.settings.audioSource || 'hamed';
+    if(!live.playing && $('page-live')?.classList.contains('active')){
+      try{ renderLiveConcept(); }catch(e){}
+    }
   }catch(e){}
 }
 function hamedEntry(){
