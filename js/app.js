@@ -534,6 +534,30 @@ function splitTtsChunks(text, maxLen=160) {
   if (buf) out.push(buf.trim());
   return out.filter(Boolean);
 }
+function buildOnlineTtsUrls(text, lang) {
+  const q = encodeURIComponent(text);
+  const tl = encodeURIComponent(lang);
+  return [
+    `https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=${tl}&client=gtx&q=${q}`,
+    `https://translate.google.com/translate_tts?ie=UTF-8&tl=${tl}&client=tw-ob&q=${q}`
+  ];
+}
+function playAudioUrlList(urls, rate, onDone, onError) {
+  let i = 0;
+  const tryNext = () => {
+    if (i >= urls.length) { onError?.(); return; }
+    const url = urls[i++];
+    fallbackAudio = new Audio(url);
+    fallbackAudio.crossOrigin = 'anonymous';
+    fallbackAudio.playbackRate = rate;
+    fallbackAudio.onplay = () => { fallbackPlaying = true; live.playing = true; setAudioStatus('playing'); };
+    fallbackAudio.onended = () => { fallbackPlaying = false; onDone?.(); };
+    fallbackAudio.onerror = () => { fallbackPlaying = false; tryNext(); };
+    const p = fallbackAudio.play();
+    if (p && p.catch) p.catch(() => { fallbackPlaying = false; tryNext(); });
+  };
+  tryNext();
+}
 function speakWithAudioFallback(text, onDone, onError) {
   const chunks = splitTtsChunks(text, 160);
   if (!chunks.length) { onError?.(); return; }
@@ -543,18 +567,13 @@ function speakWithAudioFallback(text, onDone, onError) {
   fallbackOnDone = onDone;
   fallbackOnError = onError;
   const lang = resolveAudioLang(text).toLowerCase().startsWith('en') ? 'en' : 'ar';
+  const rate = Number($('audioSpeed')?.value || state.settings.speed || 1);
   const playNext = () => {
     if (!fallbackQueue.length) return;
     if (fallbackIndex >= fallbackQueue.length) { stopFallbackAudio(); onDone?.(); return; }
     const q = fallbackQueue[fallbackIndex++];
-    const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(lang)}&client=tw-ob&q=${encodeURIComponent(q)}`;
-    fallbackAudio = new Audio(url);
-    fallbackAudio.playbackRate = Number($('audioSpeed')?.value || state.settings.speed || 1);
-    fallbackAudio.onplay = () => { fallbackPlaying = true; live.playing = true; setAudioStatus('playing'); };
-    fallbackAudio.onended = () => { fallbackPlaying = false; playNext(); };
-    fallbackAudio.onerror = () => { fallbackPlaying = false; stopFallbackAudio(); onError?.(); };
-    const p = fallbackAudio.play();
-    if (p && p.catch) p.catch(() => { fallbackPlaying = false; stopFallbackAudio(); onError?.(); });
+    const urls = buildOnlineTtsUrls(q, lang);
+    playAudioUrlList(urls, rate, () => playNext(), () => { stopFallbackAudio(); onError?.(); });
   };
   playNext();
 }
