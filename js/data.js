@@ -17,7 +17,7 @@ export function defaultState() {
       speed: 1,
       voiceURI: '',
       audioLang: 'auto',
-      audioSource: 'online', // auto | device | online
+      audioSource: 'hamed', // hamed | auto | device | online
       tone: 'simple',
       highlight: true,
       autoNext: true,

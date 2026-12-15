@@ -1754,3 +1754,130 @@ async function boot() {
 }
 
 document.addEventListener('DOMContentLoaded', boot);
+
+// ===== HAMED BUNDLED AUDIO (ar-SA-HamedNeural) =====
+let hamedManifest = null;
+let hamedAudio = null;
+let hamedActiveKey = '';
+let hamedChunk = null;
+
+async function loadHamedManifest(){
+  try{
+    const resp = await fetch('./hamed-audio/manifest.json?cache=' + Date.now());
+    if(!resp.ok) return;
+    hamedManifest = await resp.json();
+    const st = state && state.settings;
+    if(st && !st.hamedMigrated && (!st.audioSource || st.audioSource==='online' || st.audioSource==='auto')){
+      st.audioSource = 'hamed';
+      st.hamedMigrated = true;
+      persist();
+    }
+    const sel = $('settingAudioSource');
+    if(sel) sel.value = state.settings.audioSource || 'hamed';
+  }catch(e){}
+}
+function hamedEntry(){
+  try{
+    const {chapter,concept} = currentLesson();
+    if(!chapter || !concept) return null;
+    const e = hamedManifest?.chapters?.[chapter.id];
+    if(!e) return null;
+    const c = (e.concepts||[]).find(x=>x.id===concept.id);
+    if(!c) return null;
+    return {chapter, entry:e, info:c.chunks?.[live.chunkIndex]};
+  }catch(e){ return null; }
+}
+function switchToOnline(reason){
+  state.settings.audioSource = 'online';
+  persist();
+  const sel=$('settingAudioSource'); if(sel) sel.value='online';
+  if(reason) toast(reason,'warn');
+}
+const __origGetLessonConcepts = getLessonConcepts;
+getLessonConcepts = function(chapter){
+  const base = __origGetLessonConcepts(chapter) || [];
+  const e = hamedManifest?.chapters?.[chapter?.id];
+  if(!e) return base;
+  return base.map(c=>{
+    const hc = (e.concepts||[]).find(x=>x.id===c.id);
+    return hc?.chunks?.length ? {...c, chunks:hc.chunks.map(k=>k.text)} : c;
+  });
+};
+function stopHamed(){
+  if(hamedAudio){ try{ hamedAudio.pause(); }catch(e){} }
+  hamedChunk = null;
+}
+function finishHamedChunk(){
+  const done = hamedChunk; hamedChunk = null;
+  if(!done) return;
+  try{ const el=$('transcriptBox')?.querySelector('.transcript-line.active'); if(el) el.textContent=done.text; }catch(e){}
+  if(live.chunkIndex < live.chunks.length-1){ live.chunkIndex++; renderTranscriptState(); speakCurrentChunk(); }
+  else { try{ onConceptFinished(); }catch(e){} }
+}
+const __origStopSpeech = stopSpeech;
+stopSpeech = function(){ stopHamed(); return __origStopSpeech(); };
+const __origPauseSpeech = pauseSpeech;
+pauseSpeech = function(){
+  if((state.settings.audioSource||'auto')==='hamed' && hamedAudio && live.playing && hamedChunk){
+    try{ hamedAudio.pause(); }catch(e){}
+    live.playing=false; setAudioStatus('paused'); return;
+  }
+  return __origPauseSpeech();
+};
+const __origResumeSpeech = resumeSpeech;
+resumeSpeech = function(){
+  if((state.settings.audioSource||'auto')==='hamed' && hamedAudio && hamedChunk && !live.playing){
+    const p=hamedAudio.play(); if(p&&p.catch) p.catch(()=>{});
+    live.playing=true; setAudioStatus('playing'); return true;
+  }
+  return __origResumeSpeech();
+};
+const __origSpeakCurrentChunk = speakCurrentChunk;
+speakCurrentChunk = function(retry=false){
+  if((state.settings.audioSource||'auto')!=='hamed') return __origSpeakCurrentChunk(retry);
+  const h = hamedEntry();
+  if(!h || !h.info){ return __origSpeakCurrentChunk(retry); }
+  const {chapter,entry,info} = h;
+  if(!hamedAudio || hamedActiveKey!==chapter.id){
+    if(hamedAudio){ try{ hamedAudio.pause(); }catch(e){} }
+    hamedAudio = new Audio('./hamed-audio/'+entry.file);
+    hamedAudio.preload = 'auto';
+    hamedActiveKey = chapter.id;
+  }
+  const a = hamedAudio;
+  hamedChunk = info;
+  a.playbackRate = Number($('audioSpeed')?.value || state.settings.speed || 1);
+  a.ontimeupdate = ()=>{ if(hamedChunk===info && a.currentTime>=info.end-0.04){ try{a.pause();}catch(e){} finishHamedChunk(); } };
+  a.onended = ()=>{ if(hamedChunk===info) finishHamedChunk(); };
+  a.onplaying = ()=>{ if(live.playing) setAudioStatus('playing'); renderTranscriptState(); };
+  live.playing = true; setAudioStatus('loading'); renderTranscriptState();
+  const doPlay = ()=>{
+    try{ a.currentTime = info.start; }catch(e){}
+    const p = a.play();
+    if(p && p.catch) p.catch(()=>{ switchToOnline('تعذر تشغيل الصوت المدمج، تم التحويل للأونلاين'); __origSpeakCurrentChunk(); });
+  };
+  if(a.readyState>=1) doPlay();
+  else { a.addEventListener('loadedmetadata', doPlay, {once:true}); a.load(); }
+};
+const __origTestAudio = testAudio;
+testAudio = function(){
+  if((state.settings.audioSource||'auto')!=='hamed') return __origTestAudio();
+  const {chapter} = currentLesson();
+  const e = hamedManifest?.chapters?.[chapter?.id] || (hamedManifest?.chapters ? Object.values(hamedManifest.chapters)[0] : null);
+  if(!e) return __origTestAudio();
+  if(hamedAudio){ try{ hamedAudio.pause(); }catch(e){} }
+  const a = new Audio('./hamed-audio/'+e.file);
+  const first = e.concepts?.[0]?.chunks?.[0];
+  hamedAudio=a; hamedActiveKey='__test__'; hamedChunk=first||null;
+  a.playbackRate = Number($('audioSpeed')?.value || state.settings.speed || 1);
+  a.ontimeupdate = ()=>{ if(first && a.currentTime>=first.end-0.04){ try{a.pause();}catch(e){} hamedChunk=null; setAudioStatus('idle'); } };
+  a.onended = ()=>{ hamedChunk=null; setAudioStatus('idle'); };
+  a.onerror = ()=>{ hamedChunk=null; setAudioStatus('idle'); switchToOnline('تعذر تشغيل الصوت المدمج، تم التحويل للأونلاين'); };
+  setAudioStatus('loading');
+  a.addEventListener('loadedmetadata', ()=>{
+    try{ a.currentTime = first?.start || 0; }catch(e){}
+    const p=a.play(); if(p&&p.catch) p.catch(()=>{ hamedChunk=null; setAudioStatus('idle'); switchToOnline('تعذر تشغيل الصوت المدمج، تم التحويل للأونلاين'); });
+  }, {once:true});
+  a.load();
+};
+document.addEventListener('DOMContentLoaded', ()=>{ loadHamedManifest(); });
