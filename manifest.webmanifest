@@ -1,0 +1,21 @@
+{
+  "name": "عوالم التعليم - منصة التعلم الذكي",
+  "short_name": "عوالم التعليم",
+  "description": "حوّل مقررك الجامعي إلى تجربة تعلم مرئية وصوتية وتفاعلية.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f6f8fc",
+  "theme_color": "#163a6b",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": [
+    {
+      "src": "assets/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "scope": "./",
+  "id": "education-worlds"
+}
