@@ -1,4 +1,4 @@
-﻿const CACHE_NAME = 'education-worlds-v9';
+﻿const CACHE_NAME = 'education-worlds-v12';
 const ASSETS = [
   './',
   './index.html',
