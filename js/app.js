@@ -1760,6 +1760,8 @@ let hamedManifest = null;
 let hamedAudio = null;
 let hamedActiveKey = '';
 let hamedChunk = null;
+let hamedAdvancing = false;
+let hamedGuardUntil = 0;
 
 function migrateHamedDefault(){
   const st = state && state.settings;
@@ -1854,13 +1856,27 @@ speakCurrentChunk = function(retry=false){
   }
   const a = hamedAudio;
   hamedChunk = info;
+  hamedAdvancing = false;
   a.playbackRate = Number($('audioSpeed')?.value || state.settings.speed || 1);
-  a.ontimeupdate = ()=>{ if(hamedChunk===info && a.currentTime>=info.end-0.04){ try{a.pause();}catch(e){} finishHamedChunk(); } };
-  a.onended = ()=>{ if(hamedChunk===info) finishHamedChunk(); };
+  a.ontimeupdate = ()=>{
+    if(hamedChunk!==info || hamedAdvancing || a.seeking || performance.now()<hamedGuardUntil) return;
+    if(a.currentTime < info.start - 0.05) return;
+    if(a.currentTime >= info.end - 0.04){
+      hamedAdvancing = true;
+      try{ a.pause(); }catch(e){}
+      finishHamedChunk();
+    }
+  };
+  a.onended = ()=>{
+    if(hamedChunk===info && !hamedAdvancing && performance.now()>=hamedGuardUntil){
+      hamedAdvancing = true; finishHamedChunk();
+    }
+  };
   a.onplaying = ()=>{ if(live.playing) setAudioStatus('playing'); renderTranscriptState(); };
   live.playing = true; setAudioStatus('loading'); renderTranscriptState();
   const doPlay = ()=>{
     try{ a.currentTime = info.start; }catch(e){}
+    hamedGuardUntil = performance.now() + 350;
     const p = a.play();
     if(p && p.catch) p.catch(()=>{ switchToOnline('تعذر تشغيل الصوت المدمج، تم التحويل للأونلاين'); __origSpeakCurrentChunk(); });
   };
