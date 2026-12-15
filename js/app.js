@@ -634,6 +634,9 @@ function resolveAudioLang(text='') {
   const pref = state.settings.audioLang || 'auto';
   if (pref === 'en') return 'en-US';
   if (pref === 'ar') return 'ar-SA';
+  // Arabic text must always be spoken as Arabic. A device voice (often English)
+  // must never turn Arabic course text into an English TTS request.
+  if (detectLangFromText(text) === 'ar') return 'ar-SA';
   const voice = getSelectedVoice();
   if (voice?.lang) {
     if (/^en/i.test(voice.lang)) return 'en-US';
