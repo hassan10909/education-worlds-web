@@ -1501,7 +1501,38 @@ function registerSW() {
   }
 }
 
-function boot() {
+async function loadBundledCourse() {
+  try {
+    const res = await fetch('./bundled-course.json', { cache: 'no-store' });
+    if (!res.ok) return null;
+    const course = await res.json();
+    if (!course || !Array.isArray(course.chapters) || !course.chapters.length) return null;
+    // keep stable id so we don't duplicate across reloads
+    if (!course.id) course.id = 'bundled_course_main';
+    course.sourceType = course.sourceType || 'bundled';
+    return course;
+  } catch (e) { return null; }
+}
+
+function mergeBundledCourse(course) {
+  if (!course) return false;
+  const existing = state.courses.find(c => c.id === course.id || (c.name === course.name && (c.sourceType === 'bundled' || c.sourceType === 'imported-text')));
+  if (!existing) {
+    state.courses.unshift(course);
+    if (!state.activeCourseId || state.courses.length === 1) {
+      state.activeCourseId = course.id;
+      state.activeChapterId = course.chapters?.[0]?.id || null;
+    }
+    return true;
+  }
+  // Update existing bundled course content (newer version) but keep id
+  const keepId = existing.id;
+  Object.assign(existing, course, { id: keepId });
+  if (!state.activeCourseId) { state.activeCourseId = keepId; state.activeChapterId = existing.chapters?.[0]?.id || null; }
+  return true;
+}
+
+async function boot() {
   // Load demo course on first run so the product is usable immediately
   if (!state.courses.length) {
     const demo = buildSampleCourse();
@@ -1510,6 +1541,17 @@ function boot() {
     state.activeChapterId = demo.chapters[0].id;
     state.progress.lastSession = { courseId: demo.id, chapterId: demo.chapters[0].id, page: 'dashboard', at: nowISO() };
     persist();
+  }
+  // Load bundled course (e.g. أمن الحواسيب) for deployed version / first-time users
+  const bundled = await loadBundledCourse();
+  if (bundled) {
+    const changed = mergeBundledCourse(bundled);
+    if (changed) {
+      // Prefer bundled course as active when it's the main deployed course
+      const b = state.courses.find(c => c.id === bundled.id || c.name === bundled.name);
+      if (b) { state.activeCourseId = b.id; state.activeChapterId = state.activeChapterId || b.chapters?.[0]?.id || null; }
+      persist();
+    }
   }
   ensureActive(state);
   applySettings();
