@@ -769,18 +769,19 @@
 
               <label class="field"><span>مصدر الصوت</span>
                 <select id="settingAudioSource" class="input">
+                  <option value="hamed" selected>حامد (صوت مدمج واضح)</option>
+                  <option value="online">أونلاين (بديل إذا تعذر المدمج)</option>
                   <option value="auto">تلقائي (جهاز ثم أونلاين)</option>
-                  <option value="online" selected>أونلاين (أوضح على الجوال)</option>
                   <option value="device">صوت الجهاز فقط</option>
                 </select>
               </label>
               <div class="field" style="margin-top:-4px;">
                 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-                  <button class="btn btn-secondary btn-sm" id="testAudioBtn" type="button">?????? ?????</button>
-                  <button class="btn btn-ghost btn-sm" id="stopTestAudioBtn" type="button">?????</button>
+                  <button class="btn btn-secondary btn-sm" id="testAudioBtn" type="button">اختبر الصوت</button>
+                  <button class="btn btn-ghost btn-sm" id="stopTestAudioBtn" type="button">إيقاف</button>
                   <span id="audioSupportNote" class="muted" style="font-size:12px;"></span>
                 </div>
-                <p class="muted" style="font-size:12px;margin-top:8px;line-height:1.7;">????? ??? ???? ?????: ?????? <b>Microsoft Edge</b> ?? ???? ????? <b>Microsoft Hamed - Arabic (Saudi Arabia)</b> ?? ????? ????? (?? ???? ???? Microsoft Hamed Online). ??? ?? ????? ???? ???? ??????? ??????? ?? ??????? Windows (Time &amp; Language &gt; Speech &gt; Add voices) ?? ??? ??? ??????. ??? ??????: ???? ????? ?????? ?? ??????? ?????? ?? ?????? Edge.</p>
+                <p class="muted" style="font-size:12px;margin-top:8px;line-height:1.7;">الصوت الافتراضي هو <b>حامد</b> بصوت عربي سعودي واضح مدمج داخل التطبيق، ويعمل على الجوال والكمبيوتر دون إعدادات إضافية. يمكنك التبديل إلى أونلاين أو صوت الجهاز من القائمة إذا أردت.</p>
               </div>
               <label class="field"><span>نبرة الشرح</span>
                 <select id="settingTone" class="input"><option value="simple" selected>مبسط وواضح</option><option value="formal">رسمي</option><option value="exam">مركّز للامتحان</option></select>
@@ -839,6 +840,6 @@
   <div id="modalRoot"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <script type="module" src="js/app.js?v=16"></script>
+  <script type="module" src="js/app.js?v=17"></script>
 </body>
 </html>
