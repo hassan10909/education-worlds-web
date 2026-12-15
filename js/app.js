@@ -1,3 +1,93 @@
+
+
+// ===== AUDIO UPDATE: clear online TTS for phones =====
+function buildOnlineTtsUrls(text, lang) {
+  const q = encodeURIComponent(text);
+  const tl = encodeURIComponent(lang);
+  return [
+    'https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=' + tl + '&client=gtx&q=' + q,
+    'https://translate.google.com/translate_tts?ie=UTF-8&tl=' + tl + '&client=tw-ob&q=' + q
+  ];
+}
+function playAudioUrlList(urls, rate, onDone, onError) {
+  let i = 0;
+  const tryNext = () => {
+    if (i >= urls.length) { onError && onError(); return; }
+    const url = urls[i++];
+    const a = new Audio(url);
+    a.playbackRate = rate;
+    a.onended = () => { onDone && onDone(); };
+    a.onerror = () => { tryNext(); };
+    const p = a.play();
+    if (p && p.catch) p.catch(()=>tryNext());
+  };
+  tryNext();
+}
+function splitTtsChunks(text, maxLen) {
+  maxLen = maxLen || 160;
+  const clean = String(text||'').replace(/\s+/g,' ').trim();
+  if (!clean) return [];
+  const parts = clean.split(/(?<=[\.\!\?\؟\n،,؛;:])\s+/);
+  const out = []; let buf = '';
+  for (const part of parts) {
+    if (!part) continue;
+    if ((buf + ' ' + part).trim().length <= maxLen) buf = (buf ? buf + ' ' : '') + part;
+    else { if (buf) out.push(buf.trim()); if (part.length <= maxLen) buf = part; else { for (let i=0;i<part.length;i+=maxLen) out.push(part.slice(i,i+maxLen).trim()); buf=''; } }
+  }
+  if (buf) out.push(buf.trim());
+  return out.filter(Boolean);
+}
+function speakWithAudioFallback(text, onDone, onError) {
+  const chunks = splitTtsChunks(text, 160);
+  if (!chunks.length) { onError && onError(); return; }
+  const lang = String(resolveAudioLang(text)).toLowerCase().startsWith('en') ? 'en' : 'ar';
+  const rate = Number(document.querySelector('#audioSpeed')?.value || 1);
+  let idx = 0;
+  const next = () => {
+    if (idx >= chunks.length) { onDone && onDone(); return; }
+    const q = chunks[idx++];
+    playAudioUrlList(buildOnlineTtsUrls(q, lang), rate, next, () => { onError && onError(); });
+  };
+  next();
+}
+function audioSourceNow() { try { return JSON.parse(localStorage.getItem('smart_study_v1')||'{}')?.settings?.audioSource || 'online'; } catch(e) { return 'online'; } }
+function testAudio() {
+  const sampleAr = 'مرحباً، هذا اختبار للصوت العربي. إذا سمعتني بوضوح فالصوت يعمل بشكل ممتاز.';
+  const sampleEn = 'Hello, this is an English voice test.';
+  const lang = audioLangNow ? audioLangNow() : 'ar';
+  const text = String(lang).toLowerCase().startsWith('en') ? sampleEn : sampleAr;
+  const setStatus = (s)=>{ try { setAudioStatus(s); } catch(e){} };
+  setStatus('playing');
+  speakWithAudioFallback(text, ()=>setStatus('idle'), ()=>{ setStatus('idle'); try{toast('تعذر تشغيل الصوت الأونلاين. تأكد من الإنترنت.','warn');}catch(e){} });
+}
+function audioLangNow() {
+  try {
+    const st = JSON.parse(localStorage.getItem('smart_study_v1')||'{}');
+    return st?.settings?.audioLang || 'auto';
+  } catch(e) { return 'auto'; }
+}
+// override speakCurrentChunk to use online when selected/default
+const __origSpeakCurrentChunk = speakCurrentChunk;
+speakCurrentChunk = function(retry=false) {
+  if (audioSourceNow() !== 'online') return __origSpeakCurrentChunk(retry);
+  const { concept } = currentLesson();
+  if (!concept) return;
+  if (!live.chunks.length) live.chunks = concept.chunks || [];
+  live.chunkIndex = clamp(live.chunkIndex, 0, Math.max(0, live.chunks.length-1));
+  const text = live.chunks[live.chunkIndex];
+  if (!text) return;
+  live.playing = true;
+  try { setAudioStatus('loading'); renderTranscriptState(); } catch(e){}
+  speakWithAudioFallback(text, () => {
+    if (!live.playing) return;
+    try {
+      const active = document.querySelector('#transcriptBox .transcript-line.active');
+      if (active) active.textContent = text;
+    } catch(e){}
+    if (live.chunkIndex < live.chunks.length - 1) { live.chunkIndex++; try{renderTranscriptState();}catch(e){} speakCurrentChunk(); }
+    else { try{onConceptFinished();}catch(e){} }
+  }, () => { live.playing = false; try{setAudioStatus('idle'); toast('تعذر تشغيل الصوت الأونلاين. تأكد من الإنترنت.','warn');}catch(e){} });
+};
 import { loadState, saveState, resetState, ensureActive, getActiveCourse, getActiveChapter, getCourse, getChapter, upsertCourse, computeCourseStats, getWeakConcepts, recordAnswer, recordConceptReview, addSession, formatMinutes, timeAgo, escapeHtml, clamp, shuffle, pick, uid, nowISO } from './data.js';
 import { buildSampleCourse, buildExam42 } from './sample-course.js';
 import { analyzePdfFile } from './pdf.js';
