@@ -455,6 +455,13 @@ function setAudioStatus(status) {
 }
 
 let speechKeepAlive = null;
+let fallbackAudio = null;
+let fallbackQueue = [];
+let fallbackPlaying = false;
+let fallbackIndex = 0;
+let fallbackOnDone = null;
+let fallbackOnError = null;
+
 function clearSpeechKeepAlive(){ if (speechKeepAlive) { clearInterval(speechKeepAlive); speechKeepAlive = null; } }
 function startSpeechKeepAlive(){
   clearSpeechKeepAlive();
@@ -467,8 +474,18 @@ function startSpeechKeepAlive(){
     }
   }, 10000);
 }
+function stopFallbackAudio(){
+  fallbackPlaying = false;
+  fallbackQueue = [];
+  fallbackIndex = 0;
+  if (fallbackAudio) {
+    try { fallbackAudio.pause(); fallbackAudio.src=''; } catch(e) {}
+    fallbackAudio = null;
+  }
+}
 function stopSpeech() {
   clearSpeechKeepAlive();
+  stopFallbackAudio();
   try { window.speechSynthesis?.cancel(); } catch(e) {}
   live.playing = false;
   setAudioStatus('idle');
@@ -476,6 +493,7 @@ function stopSpeech() {
 function pauseSpeech() {
   clearSpeechKeepAlive();
   try { if (window.speechSynthesis?.speaking) window.speechSynthesis.pause(); } catch(e) {}
+  if (fallbackAudio && fallbackPlaying) { try { fallbackAudio.pause(); } catch(e) {} }
   live.playing = false;
   setAudioStatus('paused');
 }
@@ -490,29 +508,92 @@ function resumeSpeech() {
       return true;
     }
   } catch(e) {}
+  if (fallbackAudio && !fallbackPlaying && fallbackQueue.length) {
+    try { fallbackAudio.play(); fallbackPlaying = true; live.playing = true; setAudioStatus('playing'); return true; } catch(e) {}
+  }
   return false;
+}
+function splitTtsChunks(text, maxLen=160) {
+  const clean = String(text||'').replace(/\s+/g,' ').trim();
+  if (!clean) return [];
+  const parts = clean.split(/(?<=[\.\!\?\؟\n،,؛;:])\s+/);
+  const out = [];
+  let buf = '';
+  for (const part of parts) {
+    if (!part) continue;
+    if ((buf + ' ' + part).trim().length <= maxLen) buf = (buf ? buf + ' ' : '') + part;
+    else {
+      if (buf) out.push(buf.trim());
+      if (part.length <= maxLen) { buf = part; }
+      else {
+        for (let i=0;i<part.length;i+=maxLen) out.push(part.slice(i,i+maxLen).trim());
+        buf = '';
+      }
+    }
+  }
+  if (buf) out.push(buf.trim());
+  return out.filter(Boolean);
+}
+function speakWithAudioFallback(text, onDone, onError) {
+  const chunks = splitTtsChunks(text, 160);
+  if (!chunks.length) { onError?.(); return; }
+  stopFallbackAudio();
+  fallbackQueue = chunks;
+  fallbackIndex = 0;
+  fallbackOnDone = onDone;
+  fallbackOnError = onError;
+  const lang = resolveAudioLang(text).toLowerCase().startsWith('en') ? 'en' : 'ar';
+  const playNext = () => {
+    if (!fallbackQueue.length) return;
+    if (fallbackIndex >= fallbackQueue.length) { stopFallbackAudio(); onDone?.(); return; }
+    const q = fallbackQueue[fallbackIndex++];
+    const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(lang)}&client=tw-ob&q=${encodeURIComponent(q)}`;
+    fallbackAudio = new Audio(url);
+    fallbackAudio.playbackRate = Number($('audioSpeed')?.value || state.settings.speed || 1);
+    fallbackAudio.onplay = () => { fallbackPlaying = true; live.playing = true; setAudioStatus('playing'); };
+    fallbackAudio.onended = () => { fallbackPlaying = false; playNext(); };
+    fallbackAudio.onerror = () => { fallbackPlaying = false; stopFallbackAudio(); onError?.(); };
+    const p = fallbackAudio.play();
+    if (p && p.catch) p.catch(() => { fallbackPlaying = false; stopFallbackAudio(); onError?.(); });
+  };
+  playNext();
 }
 function testAudio() {
   const sampleAr = 'مرحباً، هذا اختبار للصوت العربي. إذا سمعتني بوضوح فالصوت يعمل بشكل ممتاز.';
   const sampleEn = 'Hello, this is an English voice test. If you can hear me clearly, audio is working.';
   const lang = (state.settings.audioLang || 'auto');
-  const text = lang === 'en' ? sampleEn : (lang === 'ar' ? sampleAr : sampleAr);
+  const text = lang === 'en' ? sampleEn : sampleAr;
+  const source = state.settings.audioSource || 'auto';
   const syn = window.speechSynthesis;
-  if (!syn) { toast('المتصفح لا يدعم تشغيل الصوت (SpeechSynthesis).', 'warn'); return; }
-  try { syn.cancel(); } catch(e) {}
-  clearSpeechKeepAlive();
+  stopSpeech();
+  updateAudioSupportNote();
+  if (source === 'online') {
+    speakWithAudioFallback(text, ()=>{ setAudioStatus('idle'); }, ()=>{ toast('تعذر تشغيل الصوت الأونلاين. تأكد من الإنترنت.', 'warn'); setAudioStatus('idle'); });
+    return;
+  }
+  if (!syn) {
+    if (source === 'device') { toast('صوت الجهاز غير متاح على هذا المتصفح.', 'warn'); setAudioStatus('idle'); return; }
+    speakWithAudioFallback(text, ()=>{ setAudioStatus('idle'); }, ()=>{ toast('تعذر تشغيل الصوت على هذا الجهاز.', 'warn'); setAudioStatus('idle'); });
+    return;
+  }
   const utter = new SpeechSynthesisUtterance(text);
   utter.lang = resolveAudioLang(text);
   utter.rate = Number($('audioSpeed')?.value || state.settings.speed || 1);
   utter.pitch = 1;
   const voice = getSelectedVoice(utter.lang);
   if (voice) utter.voice = voice;
-  updateAudioSupportNote();
   utter.onstart = () => { setAudioStatus('playing'); startSpeechKeepAlive(); };
   utter.onend = () => { clearSpeechKeepAlive(); setAudioStatus('idle'); };
-  utter.onerror = () => { clearSpeechKeepAlive(); setAudioStatus('idle'); toast('تعذر تشغيل الصوت. جرّب صوتًا آخر أو تحقق من إعدادات الصوت في النظام.', 'warn'); };
+  utter.onerror = () => {
+    clearSpeechKeepAlive();
+    if (source === 'device') { toast('تعذر تشغيل صوت الجهاز. جرّب مصدر "أونلاين".', 'warn'); setAudioStatus('idle'); return; }
+    speakWithAudioFallback(text, ()=>{ setAudioStatus('idle'); }, ()=>{ toast('تعذر تشغيل الصوت. جرّب Chrome/Edge أو فعّل صوت عربي في إعدادات الجهاز.', 'warn'); setAudioStatus('idle'); });
+  };
   try { syn.resume?.(); } catch(e) {}
-  syn.speak(utter);
+  try { syn.speak(utter); } catch(e) {
+    if (source === 'device') { setAudioStatus('idle'); toast('تعذر تشغيل صوت الجهاز.', 'warn'); return; }
+    speakWithAudioFallback(text, ()=>{ setAudioStatus('idle'); }, ()=>{ setAudioStatus('idle'); });
+  }
 }
 function updateAudioSupportNote() {
   const note = $('audioSupportNote');
@@ -549,6 +630,20 @@ function speakCurrentChunk(retry=false) {
   live.chunkIndex = clamp(live.chunkIndex, 0, Math.max(0, live.chunks.length-1));
   const text = live.chunks[live.chunkIndex];
   if (!text) return;
+  const __audioSource = state.settings.audioSource || 'auto';
+  if (__audioSource === 'online') {
+    stopSpeech();
+    live.playing = true;
+    setAudioStatus('loading');
+    renderTranscriptState();
+    speakWithAudioFallback(text, () => {
+      if (!live.playing) { setAudioStatus('idle'); return; }
+      const active = $('transcriptBox')?.querySelector('.transcript-line.active');
+      if (active) active.textContent = text;
+      if (live.chunkIndex < live.chunks.length - 1) { live.chunkIndex++; renderTranscriptState(); speakCurrentChunk(); } else { onConceptFinished(); }
+    }, () => { live.playing = false; setAudioStatus('idle'); toast('تعذر تشغيل الصوت الأونلاين. تأكد من الإنترنت.', 'warn'); });
+    return;
+  }
   const syn = window.speechSynthesis;
   if (!syn) { toast('هذا المتصفح لا يدعم القراءة الصوتية. جرّب Chrome أو Edge.', 'warn'); return; }
   try { syn.cancel(); } catch(e) {}
@@ -607,17 +702,47 @@ function speakCurrentChunk(retry=false) {
         utter2.rate = Number($('audioSpeed').value || state.settings.speed || 1);
         utter2.onstart = () => { live.playing = true; setAudioStatus('playing'); renderTranscriptState(); highlightVisualForChunk(); startSpeechKeepAlive(); };
         utter2.onend = utter.onend;
-        utter2.onerror = () => { live.playing = false; setAudioStatus('idle'); toast('تعذر تشغيل الصوت. اختر صوتاً آخر من الإعدادات أو جرّب Chrome/Edge.', 'warn'); };
+        utter2.onerror = () => {
+          clearSpeechKeepAlive();
+          // Fallback: online TTS audio (works on devices/browsers without local Arabic voice)
+          speakWithAudioFallback(text, () => {
+            if (!live.playing) { setAudioStatus('idle'); return; }
+            const active = $('transcriptBox').querySelector('.transcript-line.active');
+            if (active) active.textContent = text;
+            if (live.chunkIndex < live.chunks.length - 1) {
+              live.chunkIndex++;
+              renderTranscriptState();
+              speakCurrentChunk();
+            } else {
+              onConceptFinished();
+            }
+          }, () => { live.playing = false; setAudioStatus('idle'); toast('تعذر تشغيل الصوت على هذا الجهاز. جرّب Chrome/Edge أو فعّل صوت عربي في إعدادات الجهاز.', 'warn'); });
+        };
         try { syn.resume?.(); } catch(e) {}
         syn.speak(utter2);
         return;
       } catch(err) {}
     }
-    live.playing = false;
-    setAudioStatus('idle');
+    // final fallback
+    speakWithAudioFallback(text, () => {
+      if (!live.playing) { setAudioStatus('idle'); return; }
+      const active = $('transcriptBox').querySelector('.transcript-line.active');
+      if (active) active.textContent = text;
+      if (live.chunkIndex < live.chunks.length - 1) { live.chunkIndex++; renderTranscriptState(); speakCurrentChunk(); } else { onConceptFinished(); }
+    }, () => { live.playing = false; setAudioStatus('idle'); });
   };
   try { syn.resume?.(); } catch(e) {}
-  syn.speak(utter);
+  try {
+    syn.speak(utter);
+  } catch(e) {
+    clearSpeechKeepAlive();
+    speakWithAudioFallback(text, () => {
+      if (!live.playing) { setAudioStatus('idle'); return; }
+      const active = $('transcriptBox').querySelector('.transcript-line.active');
+      if (active) active.textContent = text;
+      if (live.chunkIndex < live.chunks.length - 1) { live.chunkIndex++; renderTranscriptState(); speakCurrentChunk(); } else { onConceptFinished(); }
+    }, () => { live.playing = false; setAudioStatus('idle'); toast('تعذر تشغيل الصوت على هذا الجهاز.', 'warn'); });
+  }
 }
 
 function highlightVisualForChunk() {
@@ -709,6 +834,18 @@ function renderQuickCheck(concept, chapter) {
   }));
 }
 
+function scoreArabicVoice(v) {
+  const name = (v?.name || '').toLowerCase();
+  const lang = (v?.lang || '').toLowerCase();
+  let score = 0;
+  if (/hamed/.test(name)) score += 120; // Microsoft Hamed (Saudi) preferred
+  if (/ar-sa|saudi/.test(name + ' ' + lang)) score += 50;
+  if (/naayf|zariyah|hoda/.test(name)) score += 20;
+  if (/ar/.test(lang)) score += 10;
+  if (/natural|online|neural/.test(name)) score += 5;
+  if (/microsoft/.test(name)) score += 2;
+  return score;
+}
 function getSelectedVoice(preferredLang) {
   const voices = window.speechSynthesis?.getVoices?.() || [];
   const wanted = state.settings.voiceURI;
@@ -719,11 +856,12 @@ function getSelectedVoice(preferredLang) {
   const pref = (preferredLang || (state.settings.audioLang === 'en' ? 'en-US' : state.settings.audioLang === 'ar' ? 'ar-SA' : '')).toLowerCase();
   const isAr = pref.startsWith('ar');
   const isEn = pref.startsWith('en');
-  const arVoice = voices.find(v => /ar|arabic/i.test(v.lang) || /ar|arabic/i.test(v.name)) || null;
+  const arVoices = voices.filter(v => /ar|arabic|hamed|naayf|zariyah|hoda/i.test((v.lang||'') + ' ' + (v.name||'')));
+  arVoices.sort((a,b)=>scoreArabicVoice(b)-scoreArabicVoice(a));
+  const arVoice = arVoices[0] || null;
   const enVoice = voices.find(v => /^en/i.test(v.lang) || /english/i.test(v.name)) || null;
   if (isAr) return arVoice; // don't force English voice on Arabic text
   if (isEn) return enVoice;
-  // auto: prefer Arabic for Arabic content, English for English content
   const uiLang = detectLangFromText((getActiveChapter(state)?.summary || getActiveCourse(state)?.name || ''));
   if (uiLang === 'en') return enVoice || arVoice || voices[0] || null;
   return arVoice || enVoice || voices[0] || null;
@@ -733,17 +871,27 @@ function populateVoices() {
   const voices = window.speechSynthesis?.getVoices?.() || [];
   updateAudioSupportNote();
   if (!sel) return;
-  const current = state.settings.voiceURI;
-  const ar = voices.filter(v => /ar|arabic/i.test(v.lang) || /ar|arabic/i.test(v.name));
-  const en = voices.filter(v => /^en|english/i.test(v.lang) || /english/i.test(v.name));
+  // Prefer Microsoft Hamed (Saudi) automatically when no voice is manually chosen
+  let current = state.settings.voiceURI;
+  const ar = voices.filter(v => /ar|arabic|hamed|naayf|zariyah|hoda/i.test((v.lang||'') + ' ' + (v.name||'')));
+  ar.sort((a,b)=>scoreArabicVoice(b)-scoreArabicVoice(a));
+  if (!current) {
+    const hamed = ar.find(v => /hamed/i.test(v.name||''));
+    if (hamed) {
+      current = hamed.voiceURI;
+      state.settings.voiceURI = current;
+      persist();
+    }
+  }
+  const en = voices.filter(v => /^en|english/i.test((v.lang||'') + ' ' + (v.name||'')));
   const rest = voices.filter(v => !ar.includes(v) && !en.includes(v)).slice(0, 6);
   const list = [...ar, ...en, ...rest];
-  const autoLabel = 'تلقائي (حسب اللغة / الأفضل)';
-  const arLabel = '— أصوات عربية —';
-  const enLabel = '— English Voices —';
-  const otherLabel = '— أصوات أخرى —';
+  const autoLabel = 'تلقائي (حسب لغة المحتوى)';
+  const arLabel = 'أصوات عربية (مفضل: Microsoft Hamed)';
+  const enLabel = 'English Voices';
+  const otherLabel = 'أصوات أخرى';
   let html = `<option value="">${autoLabel}</option>`;
-  if (ar.length) { html += `<optgroup label="${arLabel}">` + ar.map(v => `<option value="${escapeHtml(v.voiceURI)}" ${v.voiceURI===current?'selected':''}>${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`).join('') + `</optgroup>`; }
+  if (ar.length) { html += `<optgroup label="${arLabel}">` + ar.map(v => `<option value="${escapeHtml(v.voiceURI)}" ${v.voiceURI===current?'selected':''}>${escapeHtml(v.name)} (${escapeHtml(v.lang)})${/hamed/i.test(v.name||'')?' ⭐':''}</option>`).join('') + `</optgroup>`; }
   if (en.length) { html += `<optgroup label="${enLabel}">` + en.map(v => `<option value="${escapeHtml(v.voiceURI)}" ${v.voiceURI===current?'selected':''}>${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`).join('') + `</optgroup>`; }
   if (rest.length) { html += `<optgroup label="${otherLabel}">` + rest.map(v => `<option value="${escapeHtml(v.voiceURI)}" ${v.voiceURI===current?'selected':''}>${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`).join('') + `</optgroup>`; }
   if (!list.length) { html = `<option value="">${autoLabel}</option>`; }
@@ -1116,6 +1264,11 @@ function bindSettings() {
   if (audioLangEl) {
     audioLangEl.value = state.settings.audioLang || 'auto';
     audioLangEl.addEventListener('change', e=>{ state.settings.audioLang = e.target.value; persist(); populateVoices(); updateAudioSupportNote(); toast('تم حفظ لغة الصوت'); });
+  }
+  const audioSourceEl = $('settingAudioSource');
+  if (audioSourceEl) {
+    audioSourceEl.value = state.settings.audioSource || 'auto';
+    audioSourceEl.addEventListener('change', e=>{ state.settings.audioSource = e.target.value; persist(); toast(e.target.value==='online' ? 'تم اختيار الصوت الأونلاين (الأوضح)' : 'تم حفظ مصدر الصوت'); });
   }
   $('testAudioBtn')?.addEventListener('click', ()=>{ testAudio(); });
   $('stopTestAudioBtn')?.addEventListener('click', ()=>{ stopSpeech(); setAudioStatus('idle'); });
