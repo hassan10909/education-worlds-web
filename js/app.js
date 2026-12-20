@@ -1676,24 +1676,31 @@ function registerSW() {
   }
 }
 
-async function loadBundledCourse() {
-  try {
-    const res = await fetch('./bundled-course.json', { cache: 'no-store' });
-    if (!res.ok) return null;
-    const course = await res.json();
-    if (!course || !Array.isArray(course.chapters) || !course.chapters.length) return null;
-    // keep stable id so we don't duplicate across reloads
-    if (!course.id) course.id = 'bundled_course_main';
-    course.sourceType = course.sourceType || 'bundled';
-    return course;
-  } catch (e) { return null; }
+async function loadBundledCourses() {
+  const out = [];
+  const urls = ['./bundled-courses.json', './bundled-course.json'];
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const items = Array.isArray(data) ? data : [data];
+      for (const course of items) {
+        if (!course || !Array.isArray(course.chapters) || !course.chapters.length) continue;
+        if (!course.id) course.id = 'bundled_' + (course.name || 'course').replace(/\s+/g, '_').slice(0, 40);
+        course.sourceType = course.sourceType || 'bundled';
+        if (!out.find(c => c.id === course.id || c.name === course.name)) out.push(course);
+      }
+    } catch (e) { /* ignore */ }
+  }
+  return out;
 }
 
 function mergeBundledCourse(course) {
   if (!course) return false;
   const existing = state.courses.find(c => c.id === course.id || (c.name === course.name && (c.sourceType === 'bundled' || c.sourceType === 'imported-text')));
   if (!existing) {
-    state.courses.unshift(course);
+    state.courses.push(course);
     if (!state.activeCourseId || state.courses.length === 1) {
       state.activeCourseId = course.id;
       state.activeChapterId = course.chapters?.[0]?.id || null;
@@ -1702,8 +1709,12 @@ function mergeBundledCourse(course) {
   }
   // Update existing bundled course content (newer version) but keep id
   const keepId = existing.id;
+  const keepActiveChapter = state.activeChapterId;
   Object.assign(existing, course, { id: keepId });
   if (!state.activeCourseId) { state.activeCourseId = keepId; state.activeChapterId = existing.chapters?.[0]?.id || null; }
+  else if (state.activeCourseId === keepId && keepActiveChapter && !existing.chapters.find(ch => ch.id === keepActiveChapter)) {
+    state.activeChapterId = existing.chapters?.[0]?.id || null;
+  }
   return true;
 }
 
@@ -1717,16 +1728,18 @@ async function boot() {
     state.progress.lastSession = { courseId: demo.id, chapterId: demo.chapters[0].id, page: 'dashboard', at: nowISO() };
     persist();
   }
-  // Load bundled course (e.g. أمن الحواسيب) for deployed version / first-time users
-  const bundled = await loadBundledCourse();
-  if (bundled) {
-    const changed = mergeBundledCourse(bundled);
-    if (changed) {
-      // Prefer bundled course as active when it's the main deployed course
-      const b = state.courses.find(c => c.id === bundled.id || c.name === bundled.name);
-      if (b) { state.activeCourseId = b.id; state.activeChapterId = state.activeChapterId || b.chapters?.[0]?.id || null; }
-      persist();
+  // Load bundled courses for deployed version / first-time users
+  const bundledCourses = await loadBundledCourses();
+  let changed = false;
+  for (const course of bundledCourses) { if (mergeBundledCourse(course)) changed = true; }
+  if (changed) {
+    // Keep current active course if valid; otherwise prefer the main computer security course, then first bundled
+    const activeValid = state.activeCourseId && state.courses.find(c => c.id === state.activeCourseId);
+    if (!activeValid) {
+      const preferred = state.courses.find(c => c.id === 'course_qp25u6qb') || state.courses.find(c => (c.sourceType||'').includes('bundled')) || state.courses[0];
+      if (preferred) { state.activeCourseId = preferred.id; state.activeChapterId = preferred.chapters?.[0]?.id || null; }
     }
+    persist();
   }
   ensureActive(state);
   applySettings();
