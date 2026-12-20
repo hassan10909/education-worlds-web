@@ -1,4 +1,4 @@
-﻿const CACHE_NAME = 'education-worlds-v15';
+﻿const CACHE_NAME = 'education-worlds-v16';
 const ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,8 @@ const ASSETS = [
   './js/sample-course.js',
   './js/pdf.js',
   './bundled-course.json',
+  './bundled-courses.json',
+  './bundled-course-ui.json',
   './hamed-audio/manifest.json',
   './manifest.webmanifest',
   './assets/favicon.svg'
